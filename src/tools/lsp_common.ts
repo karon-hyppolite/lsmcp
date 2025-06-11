@@ -1,6 +1,7 @@
 import { readFileSync } from "fs";
 import { resolve } from "path";
-import { createLSPClient } from "../_experimental/lsp_client.ts";
+import { spawn } from "child_process";
+import { createLSPClient } from "../lsp/lsp_client.ts";
 
 /**
  * Common request interface for LSP-based tools
@@ -80,6 +81,25 @@ export function findSymbolInLine(
 }
 
 /**
+ * Finds the first occurrence of target text across all lines
+ * @param lines Array of file lines
+ * @param target Text to find
+ * @returns Line index and character position or error
+ */
+export function findTargetInFile(
+  lines: string[],
+  target: string
+): { lineIndex: number; characterIndex: number } | { error: string } {
+  for (let i = 0; i < lines.length; i++) {
+    const charIndex = lines[i].indexOf(target);
+    if (charIndex !== -1) {
+      return { lineIndex: i, characterIndex: charIndex };
+    }
+  }
+  return { error: `Target text "${target}" not found in file` };
+}
+
+/**
  * Common setup for LSP-based tools
  * Opens a document in the LSP client and finds the target position
  */
@@ -95,9 +115,18 @@ export interface LSPSetupResult {
 export async function setupLSPRequest(
   request: LSPToolRequest
 ): Promise<{ setup: LSPSetupResult } | { error: string }> {
-  const client = createLSPClient(request.root);
+  let client: LSPClient | null = null;
 
   try {
+    // Start TypeScript Language Server
+    const process = spawn("npx", ["typescript-language-server", "--stdio"], {
+      cwd: request.root,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    
+    // Create client with process
+    client = createLSPClient({ rootPath: request.root, process });
+    
     // Start LSP server
     await client.start();
 
@@ -110,7 +139,7 @@ export async function setupLSPRequest(
     const lines = fileContent.split("\n");
     const lineResult = parseLineNumber(lines, request.line);
     if ("error" in lineResult) {
-      await client.stop().catch(() => {});
+      await client?.stop().catch(() => {});
       return { error: `${lineResult.error} in ${request.filePath}` };
     }
 
@@ -120,7 +149,7 @@ export async function setupLSPRequest(
     const lineText = lines[targetLine];
     const symbolResult = findSymbolInLine(lineText, request.symbolName);
     if ("error" in symbolResult) {
-      await client.stop().catch(() => {});
+      await client?.stop().catch(() => {});
       return { error: `${symbolResult.error} on line ${targetLine + 1}` };
     }
 
@@ -141,7 +170,7 @@ export async function setupLSPRequest(
       },
     };
   } catch (error) {
-    await client.stop().catch(() => {});
+    await client?.stop().catch(() => {});
     return { error: error instanceof Error ? error.message : String(error) };
   }
 }
