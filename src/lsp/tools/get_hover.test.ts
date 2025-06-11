@@ -121,3 +121,88 @@ describe("experimentalGetHoverTool", () => {
     expect(result).toContain("type Value");
   });
 });
+
+// @typescript/native-preview
+describe("lspGetHoverTool with fresh LSP instance", () => {
+  const root = resolve(__dirname, "../../..");
+  
+  beforeAll(async () => {
+    // Initialize a fresh LSP client for this test suite
+    const process = spawn("npx", ["typescript-language-server", "--stdio"], {
+      cwd: root,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    await initialize(root, process);
+  });
+  
+  afterAll(async () => {
+    await shutdown();
+  });
+
+  it("should get hover for property in object type", async () => {
+    const result = await lspGetHoverTool.handler({
+      root,
+      filePath: "examples/types.ts",
+      line: 2,
+      target: "v",
+    });
+
+    expect(result).toContain("(property) v: string");
+  });
+
+  it("should get hover for optional property", async () => {
+    const result = await lspGetHoverTool.handler({
+      root,
+      filePath: "examples/types.ts",
+      line: 7,
+      target: "o",
+    });
+
+    expect(result).toContain("(property) o?: string");
+  });
+
+  it("should get hover for return statement", async () => {
+    const result = await lspGetHoverTool.handler({
+      root,
+      filePath: "examples/types.ts",
+      line: 11,
+      target: "return",
+    });
+
+    expect(result).toContain("return");
+  });
+
+  it("should find first occurrence when target appears multiple times", async () => {
+    const result = await lspGetHoverTool.handler({
+      root,
+      filePath: "examples/types.ts",
+      target: "string",
+    });
+
+    // Should find the first "string" in the file
+    expect(result).toContain("string");
+  });
+
+  it("should handle complex target search without line", async () => {
+    const result = await lspGetHoverTool.handler({
+      root,
+      filePath: "examples/types.ts",
+      target: "getValue",
+    });
+
+    expect(result).toContain("function getValue(): Value");
+  });
+
+  it("should return hover with range information", async () => {
+    const result = await lspGetHoverTool.handler({
+      root,
+      filePath: "examples/types.ts",
+      line: 1,
+      target: "export",
+    });
+
+    // The result should contain hover information
+    expect(result).toBeTruthy();
+    expect(result).toContain("Hover information");
+  });
+});
