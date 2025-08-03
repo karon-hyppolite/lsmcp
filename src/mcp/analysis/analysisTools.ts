@@ -46,8 +46,17 @@ export const indexFilesTool: ToolDef<typeof indexFilesSchema> = {
     const index = getSymbolIndex(rootPath);
 
     // Initialize if needed
-    if (!getIndexStats(index).totalFiles) {
-      await initializeSymbolIndex(index);
+    if (!index.client) {
+      try {
+        await initializeSymbolIndex(index);
+      } catch (error) {
+        const debugInfo = {
+          hasClient: !!index.client,
+          rootPath: index.rootPath,
+          fileIndexSize: index.fileIndex.size,
+        };
+        return `Failed to initialize symbol index: ${error instanceof Error ? error.message : String(error)}\nDebug: ${JSON.stringify(debugInfo)}`;
+      }
     }
 
     // Find files matching pattern
@@ -60,15 +69,46 @@ export const indexFilesTool: ToolDef<typeof indexFilesSchema> = {
       return `No files found matching pattern: ${pattern}`;
     }
 
+    // Listen for index errors
+    const errors: string[] = [];
+    index.eventEmitter.on("indexError", (event) => {
+      const errorMsg =
+        event.error instanceof Error
+          ? event.error.message
+          : String(event.error);
+      errors.push(`${event.uri}: ${errorMsg}`);
+    });
+
     // Index files
     const startTime = Date.now();
-    await indexFiles(index, files, concurrency);
+    let indexedCount = 0;
+
+    // Track successful and failed indexing
+    index.eventEmitter.on("fileIndexed", () => {
+      indexedCount++;
+    });
+
+    try {
+      await indexFiles(index, files, { concurrency });
+    } catch (error) {
+      return `Failed to index files: ${error instanceof Error ? error.message : String(error)}`;
+    }
     const duration = Date.now() - startTime;
 
     const stats = getIndexStats(index);
-    return `Indexed ${files.length} files in ${duration}ms
+    let result = `Indexed ${files.length} files in ${duration}ms
+Successfully indexed: ${indexedCount} files
 Total files in index: ${stats.totalFiles}
 Total symbols: ${stats.totalSymbols}`;
+
+    if (errors.length > 0) {
+      result += `\n\nErrors encountered:\n${errors.slice(0, 10).join("\n")}`;
+      if (errors.length > 10) {
+        result += `\n... and ${errors.length - 10} more errors`;
+      }
+    }
+
+    return result;
   },
 };
 
@@ -128,9 +168,9 @@ const findSymbolSchema = z.object({
 });
 
 export const findSymbolTool: ToolDef<typeof findSymbolSchema> = {
-  name: "find_symbol",
+  name: "search_symbol",
   description:
-    "Find symbols in the indexed codebase using various filters. Much faster than file-based search.",
+    "Search symbols in the indexed codebase using various filters. Much faster than file-based search.",
   schema: findSymbolSchema,
   execute: async ({
     name,
